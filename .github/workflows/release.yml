@@ -1,0 +1,57 @@
+name: Build Malekian.Ai
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Unpack source
+        shell: pwsh
+        run: |
+          if (Test-Path Malekian.Ai.zip) { Expand-Archive Malekian.Ai.zip -DestinationPath app -Force }
+          else { New-Item app -ItemType Directory; Get-ChildItem -Exclude app,.git,.github | Copy-Item -Destination app -Recurse }
+      - name: Install, test, publish
+        working-directory: app
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm install --no-audit --no-fund
+          npm test
+          npm version "0.1.${{ github.run_number }}" --no-git-tag-version
+          npx electron-builder --win --x64 --publish always \
+            -c.publish.provider=github \
+            -c.publish.releaseType=release \
+            -c.publish.owner="${{ github.repository_owner }}" \
+            -c.publish.repo="${{ github.event.repository.name }}"
+
+  security:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack source
+        run: if [ -f Malekian.Ai.zip ]; then unzip -q -o Malekian.Ai.zip -d app; fi
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+      - uses: github/codeql-action/analyze@v3
