@@ -32,21 +32,29 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # اگر این دو راز در تنظیمات مخزن ثبت شوند، نصب‌کننده خودکار امضا می‌شود؛ وگرنه بدون امضا ساخته می‌شود
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: |
-          npm install --no-audit --no-fund
+          # نسخه‌های وابستگی‌ها قفل می‌شوند: اگر package-lock.json در بسته نبود، همین‌جا ساخته و با انتشار ضمیمه می‌شود
+          if [ ! -f package-lock.json ]; then npm install --package-lock-only --no-audit --no-fund; fi
+          npm ci --no-audit --no-fund
           npm test
-          npm version "0.4.${{ github.run_number }}" --no-git-tag-version
+          # فقط آسیب‌پذیری بحرانی در وابستگی‌های اجرایی انتشار را متوقف می‌کند
+          npm audit --omit=dev --audit-level=critical
+          npm version "0.5.${{ github.run_number }}" --no-git-tag-version --allow-same-version
+          npm sbom --sbom-format cyclonedx --omit dev > sbom.cdx.json || echo "sbom skipped"
           npx electron-builder --win --x64 --publish never \
             -c.publish.provider=github \
             -c.publish.releaseType=release \
             -c.publish.owner="${{ github.repository_owner }}" \
             -c.publish.repo="${{ github.event.repository.name }}"
           test -f dist/latest.yml
-          gh release create "v0.4.${{ github.run_number }}" \
-            dist/*.exe dist/*.blockmap dist/latest.yml \
+          gh release create "v0.5.${{ github.run_number }}" \
+            dist/*.exe dist/*.blockmap dist/latest.yml package-lock.json $(test -s sbom.cdx.json && echo sbom.cdx.json) \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
-            --title "Malekian.Ai 0.4.${{ github.run_number }}" \
+            --title "Malekian.Ai 0.5.${{ github.run_number }}" \
             --notes "Malekian.Ai" \
             --latest
 
