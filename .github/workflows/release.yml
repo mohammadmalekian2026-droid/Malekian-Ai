@@ -15,6 +15,7 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 40
     permissions:
       contents: write
     steps:
@@ -27,7 +28,7 @@ jobs:
         run: |
           if (Test-Path Malekian.Ai.zip) { Expand-Archive Malekian.Ai.zip -DestinationPath app -Force }
           else { New-Item app -ItemType Directory; Get-ChildItem -Exclude app,.git,.github | Copy-Item -Destination app -Recurse }
-      - name: Install, test, publish
+      - name: Install, test, build
         working-directory: app
         shell: bash
         env:
@@ -42,7 +43,7 @@ jobs:
           npm test
           # فقط آسیب‌پذیری بحرانی در وابستگی‌های اجرایی انتشار را متوقف می‌کند
           npm audit --omit=dev --audit-level=critical
-          npm version "0.5.${{ github.run_number }}" --no-git-tag-version --allow-same-version
+          npm version "0.6.${{ github.run_number }}" --no-git-tag-version --allow-same-version
           npm sbom --sbom-format cyclonedx --omit dev > sbom.cdx.json || echo "sbom skipped"
           npx electron-builder --win --x64 --publish never \
             -c.publish.provider=github \
@@ -50,16 +51,38 @@ jobs:
             -c.publish.owner="${{ github.repository_owner }}" \
             -c.publish.repo="${{ github.event.repository.name }}"
           test -f dist/latest.yml
-          gh release create "v0.5.${{ github.run_number }}" \
-            dist/*.exe dist/*.blockmap dist/latest.yml package-lock.json $(test -s sbom.cdx.json && echo sbom.cdx.json) \
+          cp dist/latest.yml latest.yml.keep
+      # بسته‌های اضافه برای شرکت‌ها (MSI) و نسخه‌ی قابل‌حمل (zip). شکست این مرحله انتشار اصلی را متوقف نمی‌کند.
+      - name: Extra packages (MSI, portable zip)
+        id: extra
+        continue-on-error: true
+        working-directory: app
+        shell: bash
+        run: |
+          npx electron-builder --win msi zip --x64 --prepackaged dist/win-unpacked --publish never \
+            -c.msi.oneClick=false -c.msi.perMachine=true \
+            -c.msi.artifactName='Malekian.Ai-${version}-x64.${ext}' \
+            -c.win.artifactName='Malekian.Ai-${version}-portable-x64.${ext}'
+      - name: Release
+        working-directory: app
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # اطلاعات به‌روزرسانی خودکار فقط از نصب‌کننده‌ی اصلی است
+          cp latest.yml.keep dist/latest.yml
+          EXTRA=$(ls dist/*.msi dist/*.zip 2>/dev/null || true)
+          gh release create "v0.6.${{ github.run_number }}" \
+            dist/*.exe dist/*.blockmap dist/latest.yml package-lock.json $EXTRA $(test -s sbom.cdx.json && echo sbom.cdx.json) \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
-            --title "Malekian.Ai 0.5.${{ github.run_number }}" \
-            --notes "Malekian.Ai" \
+            --title "Malekian.Ai 0.6.${{ github.run_number }}" \
+            --notes-file RELEASE_NOTES.md \
             --latest
 
   security:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       security-events: write
